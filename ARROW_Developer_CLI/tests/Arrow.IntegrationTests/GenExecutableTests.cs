@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Arrow.DataAccess.Processes;
 using Arrow.DataAccess.Tools;
 using Arrow.IntegrationTests.Fixtures;
@@ -154,6 +155,10 @@ public sealed class GenExecutableTests : IDisposable
         Assert.Equal(id, json.RootElement.GetProperty("runs")[0].GetProperty("run_id").GetString());
     }
 
+    /// <summary>Like <c>Assert.Matches</c>, but a failure prints the whole output: it names the tool that failed and why.</summary>
+    private static void AssertQualityLine(string pattern, ProcessResult run) =>
+        Assert.True(Regex.IsMatch(run.Output, pattern), "No match for: " + pattern + "\n" + run.Output);
+
     // P05 §10 "nghiệm thu": without --no-metrics, gen measures the VALID suite and prints line, branch, mutation and smell.
     [Fact]
     public async Task GenMeasuresTheValidSuite()
@@ -161,7 +166,7 @@ public sealed class GenExecutableTests : IDisposable
         await ConfigureAsync();
         var run = await Arrow(Scenario("valid-at-c0"), null, "gen", "PriceCalculator", "--project", _project.Root, "--plain", "--yes");
         Assert.True(run.ExitCode == 0, run.Output);
-        Assert.Matches(@"Chất lượng: line \d+% · branch \d+% · method \d+% · mutation \d+% · test strength \d+% · smell \d", run.Output);
+        AssertQualityLine(@"Chất lượng: line \d+% · branch \d+% · method \d+% · mutation \d+% · test strength \d+% · smell \d", run);
         using var result = JsonDocument.Parse(await File.ReadAllTextAsync(TargetFile(RunDir(run), "result.json"), TestContext.Current.CancellationToken));
         var tools = result.RootElement.GetProperty("tools");
         Assert.Equal(("OK", "OK", "OK"), (tools.GetProperty("jacoco").GetString(), tools.GetProperty("pit").GetString(), tools.GetProperty("tsdetect").GetString()));
@@ -176,7 +181,7 @@ public sealed class GenExecutableTests : IDisposable
         await ConfigureAsync();
         var run = await Arrow(Scenario("valid-at-c0"), null, "gen", "PriceCalculator", "--project", _project.Root, "--plain", "--yes", "--no-pit", "--dry-run");
         Assert.True(run.ExitCode == 0, run.Output);
-        Assert.Matches(@"Chất lượng: line \d+% · branch \d+% · method \d+% · mutation - ", run.Output);
+        AssertQualityLine(@"Chất lượng: line \d+% · branch \d+% · method \d+% · mutation - ", run);
         using var result = JsonDocument.Parse(await File.ReadAllTextAsync(TargetFile(RunDir(run), "result.json"), TestContext.Current.CancellationToken));
         var tools = result.RootElement.GetProperty("tools");
         Assert.Equal(("OK", "OK"), (tools.GetProperty("jacoco").GetString(), tools.GetProperty("tsdetect").GetString()));
@@ -287,6 +292,67 @@ public sealed class GenExecutableTests : IDisposable
         var two = await Arrow(Scenario("o8-o3-o4-o7-o1"), null, "gen", "PriceCalculator", "Invoice", "--project", _project.Root, "--plain", "--c0", c0);
         Assert.Equal(2, two.ExitCode);
         Assert.Contains("đúng một class", two.Output, StringComparison.Ordinal);
+    }
+
+    // --coverage (P02 §3.5, Chính 15/12/2026): c0 is asked with the blocks of the criteria, every repair round with the block that keeps them.
+    [Fact]
+    public async Task GenWithCoverageCriteria()
+    {
+        await ConfigureAsync();
+        var run = await Gen("o8-o3-o4-o7-o1", null, "--yes", "--dry-run", "--coverage", "mcdc,branch");
+        Assert.True(run.ExitCode == 0, run.Output);
+        Assert.Contains("Prompt yêu cầu model nhắm phủ: statement, branch, mcdc.", run.Output, StringComparison.Ordinal);
+
+        var dir = RunDir(run);
+        using var c0 = JsonDocument.Parse(await File.ReadAllTextAsync(TargetFile(dir, "block2/prompt.json"), TestContext.Current.CancellationToken));
+        Assert.Equal(
+            ["generation.system.zero_shot_project_aware", "coverage.common", "coverage.statement", "coverage.branch", "coverage.mcdc", "generation.user.project_aware"],
+            c0.RootElement.GetProperty("templates").EnumerateArray().Select(t => t.GetProperty("id").GetString()));
+        Assert.Contains("Modified condition/decision coverage (MC/DC)", c0.RootElement.GetProperty("messages")[0].GetProperty("content").GetString(), StringComparison.Ordinal);
+
+        using var round = JsonDocument.Parse(await File.ReadAllTextAsync(TargetFile(dir, "block3/round_1/prompt.json"), TestContext.Current.CancellationToken));
+        Assert.Contains("coverage criteria: statement coverage, branch (decision) coverage, MC/DC.", round.RootElement.GetProperty("messages")[0].GetProperty("content").GetString(), StringComparison.Ordinal);
+
+        using var runJson = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(dir, "run.json"), TestContext.Current.CancellationToken));
+        Assert.Equal(["statement", "branch", "mcdc"], runJson.RootElement.GetProperty("config").GetProperty("coverage").EnumerateArray().Select(c => c.GetString()));
+        Assert.Contains("phủ statement,branch,mcdc", (await Arrow(null, null, "show", Path.GetFileName(dir), "--plain")).Output, StringComparison.Ordinal);
+
+        var wrong = await Gen("o8-o3-o4-o7-o1", null, "--coverage", "decision");
+        Assert.Equal(2, wrong.ExitCode);
+        Assert.Contains("--coverage không có decision", wrong.Output, StringComparison.Ordinal);
+    }
+
+    // arrow prompts set (P02 §3.6, Chính 15/12/2026): c0 is asked with the custom prompt; run.json and arrow show name it.
+    [Fact]
+    public async Task GenWithACustomPrompt()
+    {
+        await ConfigureAsync();
+        var mine = Path.Combine(_home, "mine.md");
+        File.WriteAllText(mine, "My own prompt. Test this class:\n{{cut_source}}\n");
+        var set = await Arrow(null, null, "prompts", "set", "generation.user.project_aware", mine, "--plain");
+        Assert.True(set.ExitCode == 0, set.Output);
+
+        var run = await Gen("valid-at-c0", null, "--yes", "--dry-run");
+        Assert.True(run.ExitCode == 0, run.Output);
+        Assert.Contains("Đang dùng prompt riêng", run.Output, StringComparison.Ordinal);
+        Assert.Contains("không dùng {{repository_configuration}}", run.Output, StringComparison.Ordinal);
+
+        var dir = RunDir(run);
+        using var prompt = JsonDocument.Parse(await File.ReadAllTextAsync(TargetFile(dir, "block2/prompt.json"), TestContext.Current.CancellationToken));
+        Assert.StartsWith("My own prompt. Test this class:\npackage com.acme.billing;", prompt.RootElement.GetProperty("messages")[1].GetProperty("content").GetString(), StringComparison.Ordinal);
+        using var runJson = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(dir, "run.json"), TestContext.Current.CancellationToken));
+        Assert.Equal(["generation/user/project_aware.md"], runJson.RootElement.GetProperty("prompts_custom").EnumerateArray().Select(p => p.GetString()));
+        Assert.Contains("Prompt riêng: generation/user/project_aware.md", (await Arrow(null, null, "show", Path.GetFileName(dir), "--plain")).Output, StringComparison.Ordinal);
+
+        // F− needs the configuration block of level 1: refused before a run exists, so no model call is paid for.
+        File.WriteAllText(mine, "{{cut_source}} {{test_source}} {{error_block}}\n");
+        Assert.Equal(0, (await Arrow(null, null, "prompts", "set", "repair.user.level1", mine)).ExitCode);
+        Assert.Equal(0, (await Arrow(null, null, "config", "set", "repair.mechanism", "fixed_minus")).ExitCode);
+        var runs = Directory.GetDirectories(Path.Combine(_home, "runs")).Length;
+        var refused = await Gen("valid-at-c0", null, "--yes", "--dry-run");
+        Assert.Equal(2, refused.ExitCode);
+        Assert.Contains("B2_TEMPLATE_INVALID", refused.Output, StringComparison.Ordinal);
+        Assert.Equal(runs, Directory.GetDirectories(Path.Combine(_home, "runs")).Length);
     }
 
     // P04 §6.8: a c0 file that is VALID now is not repaired, whatever its earlier state; no model is called at all.

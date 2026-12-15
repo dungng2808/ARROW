@@ -70,6 +70,12 @@ It is the product version of the team's research framework. There is **no resear
   - c0 is verified again and the chain starts from the new state; a c0 now VALID is not repaired. `final.json` has `c0_source`, `c0_previous_state`.
   - The tool records `generation_model`, `repair_model`, `same_model` in `final.json` and `decision.json` (`same_model` null when `--c0-model` is missing).
   - `run.json` `config.c0` (`C0File`: file, sha256, generation_model, previous_state) and `runs/<run>/c0_input.java` for `--resume`. A `--c0` run never takes a found run, and a run with `config.c0` is never offered to another `gen`.
+- Decided 15/12/2026 (Chính), after the committee review 1.1 (coverage criteria, SWT answers): `arrow gen --coverage <list>` (CLI only) = `statement` (always added), `branch`, `condition`, `multiple`, `mcdc`, `path`, `loop`, `ep`, `bva`, or `all` (P02 §3.5).
+  - Blocks in `src/Arrow.Business/Prompts/coverage/` (written by Claude, version `coverage-v1`): `_common.md` then each criterion, appended to the c0 system prompt in `CoverageCriteria.Ordered` order; repair rounds get `_repair.md` (`{{coverage_criteria}}`): keep the tests of those criteria.
+  - Default none: without the option the prompts are byte for byte `team-v1`. `run.json` `config.coverage`, kept by `--resume`; a warning says only statement and branch are measured.
+- Decided 15/12/2026 (Chính): end users may replace ARROW's prompts with `arrow prompts list|show|export|set|reset` (P02 §3.6, `PromptsUseCase`), on top of `prompts.override_dir`.
+  - Required placeholders only (`PromptTemplateStore.RequiredPlaceholders`): `cut_source`; for repair also `test_source` and `error_block`; `coverage_criteria`. Missing or unknown ones are `B2_TEMPLATE_INVALID`; leaving out the others is a warning. This replaced "the same set as the embedded file".
+  - `set` writes into `ARROW_HOME/prompts` unless `prompts.override_dir` is set; `reset` never deletes files outside `ARROW_HOME/prompts`. `run.json` `prompts_custom`.
 - Nothing is open for the team review any more.
 
 ## Secrets
@@ -110,6 +116,7 @@ It is the product version of the team's research framework. There is **no resear
 - GĐ0 step 8 done (13/11/2026), PR `gd0/ci`: `.github/workflows/ci.yml` (P11 §5.1) on `windows-latest` and `ubuntu-latest`, green with 0 skipped tests. Test steps filter by xUnit trait: `--filter-not-trait "Category=Integration" --filter-not-trait "Category=E2E"`, `--filter-trait "Category=Integration"`, `--filter-trait "Category=E2E"` (Ubuntu only), each with `--ignore-exit-code 8`. Mark new integration tests `[Trait("Category", "Integration")]` or `"E2E"`, otherwise they run as unit tests.
   - Step still to add: `ARROW_HOME/config.json` pointing to the JDKs (GĐ2). `mvn verify` of java-helper was added in GĐ1.
   - Write paths in tests with `Path.Combine`/temp folders: `D:/x` is a relative path on Linux.
+  - Since 16/12/2026 CI runs `arrow tools install` before the tests and caches the result (`arrow-tools-<OS>-<hash of tools.lock.json>`, folder `arrow-quality-tools` in the temp folder): failed downloads had skipped the measuring tests and failed two E2E tests on PRs #54 and #55.
 - **GĐ0 is complete** (13/11/2026), branch protection included.
 - GĐ1 done (13/11/2026), PR `gd1/java-helper`: java-helper copied verbatim (fingerprint `b687e0f2d605db9d`), then 1.1.0 with `list_classes` and the R03 §3.6 assertion kinds (25 JUnit tests); `JavaHelperClient`, `JavaHelperPool`, `JavaHelperJar` in `Arrow.DataAccess/JavaHelper`; CI runs `mvn verify` of java-helper before `dotnet build`. 160 .NET tests pass.
   - **Build order:** `mvn -q -f tools/java-helper/pom.xml package` (or `verify`) first, then `dotnet build`; the jar is embedded only if it exists. After changing java-helper, rebuild both, and keep `JavaHelperJar.Version` equal to `Main.VERSION`.
@@ -220,3 +227,5 @@ It is the product version of the team's research framework. There is **no resear
   - `BuildFailureClassifier.IsMissingArtifact` knows Maven 3.9 BOM/parent/annotation-processor failures; `MissingArtifactLine` for the message; the other JDKs are still tried;
   - `SuiteChecks` + `B3.SuiteWarning` (P04 §7.1): `no_cut_method_called` (java-helper `called_methods`, classes only) and `changed_expectations` (`FinalTestSuite.ChangedExpectations`). Warnings only.
   - Not done, to decide after TN: a hanging test as a test outcome instead of INFRA (L01–L05), an embedded-DB hint in the prompt (B01–B05).
+  - Merged as PR #52; synced to the team repo as its PR #14.
+- 0.3.0 released from PR `gd8/v0.3.0` with the tag `v0.3.0` (11/12/2026): `prompts.strategy`, confirmed regressions, `team-v1` prompts, `repair.mechanism`, 12 rounds, `--c0`, and the changes of PR #52.

@@ -96,6 +96,8 @@ Mỗi lượt gọi có **2 message**:
 | `repair/user/level2.md` | user | REPAIR mức 2 (và khi mức 3 không áp dụng được) |
 | `repair/user/level3.md` | user | REPAIR mức 3 |
 | `repair/failure_summaries.md` | dữ liệu | Câu mô tả lỗi theo trạng thái, điền vào `{{failure_summary}}` |
+| `coverage/_common.md`, `coverage/<tiêu chí>.md` | system, nối sau | GENERATE với `--coverage` (§3.5) |
+| `coverage/_repair.md` | system, nối sau | REPAIR của run có `--coverage` (§3.5) |
 
 **Định dạng file template:**
 - Phần đầu nằm giữa hai dòng `---` gồm `id`, `version`, `role`, `used_by`, `placeholders`. Phần này **không** gửi cho model.
@@ -109,8 +111,7 @@ Sai thì báo `B2_TEMPLATE_INVALID`, không chạy.
 
 **Ghi đè bằng thư mục riêng:**
 - `prompts.override_dir` (P09) trỏ tới một thư mục có cùng cấu trúc. File nào có trong thư mục đó thì thay bản nhúng; file nào không có thì giữ bản nhúng.
-- File ghi đè cũng phải qua kiểm tra trên, và **phải có cùng tập placeholder** với bản nhúng.
-- Có ghi đè thì in `[!] Dùng template tuỳ chỉnh: <danh sách file>`.
+- Quy tắc cho file ghi đè và nhóm lệnh `arrow prompts`: §3.6.
 
 **Quy trình sinh** (`prompts.strategy`, P09; thêm 18/11/2026, Chính chọn): chọn cặp template của lượt GENERATE theo R02 §3.
 
@@ -178,6 +179,70 @@ Dòng tiêu đề "Approaches that already failed" đã có trong template; giá
 - Thứ tự theo `round` tăng dần.
 - `first_error` hoặc `change` rỗng thì bỏ dòng tương ứng.
 - Mỗi dòng của `change` thụt 4 dấu cách.
+
+### 3.5 Tiêu chí phủ (`--coverage`)
+
+Thêm 15/12/2026 (Chính), sau góp ý của Hội đồng 1.1 về tiêu chí phủ và để so với đáp án câu 2 đề SWT. `arrow gen --coverage <danh sách>` yêu cầu model nhắm tới các tiêu chí phủ đã chọn. **Mặc định không có**: không có `--coverage` thì prompt giống hệt `team-v1`, từng byte.
+
+| Giá trị | Tiêu chí | File |
+|---|---|---|
+| `statement` | Phủ câu lệnh, **luôn được thêm** khi có `--coverage` | `coverage/statement.md` |
+| `branch` | Phủ nhánh (quyết định), gồm mọi `case` và `default` của switch, fall-through, nhánh `catch` | `coverage/branch.md` |
+| `condition` | Phủ điều kiện, tính cả việc `&&`/`\|\|` dừng sớm | `coverage/condition.md` |
+| `multiple` | Đa điều kiện: mọi tổ hợp Java thực sự tính; quá 4 điều kiện thì dùng các cặp MC/DC | `coverage/multiple.md` |
+| `mcdc` | MC/DC: mỗi điều kiện có một cặp test chỉ khác điều kiện đó mà đổi kết quả; mọi số điều kiện từ 2 | `coverage/mcdc.md` |
+| `path` | Đường cơ sở: số đường độc lập = số quyết định + 1 | `coverage/path.md` |
+| `loop` | Vòng lặp: 0, 1, 2, số lần thường gặp, max − 1, max; thoát sớm; đệ quy (cơ sở, một bước, sâu hơn) | `coverage/loop.md` |
+| `ep` | Phân vùng tương đương, gồm cả **biến cục bộ** tính từ đầu vào | `coverage/ep.md` |
+| `bva` | Giá trị biên n − 1, n, n + 1, gồm cả biến cục bộ | `coverage/bva.md` |
+| `all` | Cả 9 tiêu chí; không dùng chung với giá trị khác | |
+
+**Cách gắn vào prompt:**
+- Danh sách cách nhau bằng dấu phẩy, không phân biệt hoa thường, bỏ khoảng trắng và giá trị lặp. Giá trị lạ, hay `all` đi cùng giá trị khác: `CLI_ARGS`, kèm danh sách hợp lệ.
+- Prompt system của c0 (cả 3 quy trình của `prompts.strategy`) là template của quy trình, rồi `coverage/_common.md`, rồi khối của từng tiêu chí **theo thứ tự trong bảng**, không theo thứ tự gõ. Các phần cách nhau một dòng trống. Prompt user không đổi.
+- `_common.md` nêu phần chung: tìm quyết định, điều kiện, vòng lặp và vùng giá trị trước khi viết; **bộ test nhỏ nhất** đủ phủ (một test có thể phủ nhiều mục, không thêm test không phủ gì mới); mỗi test có một dòng chú thích nói nó phủ gì; mục không thể chạy tới thì không viết test mà ghi chú lý do; kỳ vọng vẫn là giá trị code trả về.
+- Mỗi vòng sửa: prompt system của vòng sửa nối thêm `coverage/_repair.md`, với `{{coverage_criteria}}` là tên các tiêu chí đã chọn. Khối này yêu cầu giữ các test phục vụ tiêu chí: sửa test lỗi thay vì xoá, không bỏ test đã đạt, giữ các dòng chú thích phủ.
+- `prompt.json` liệt kê mọi template đã dùng theo đúng thứ tự (template system, các khối coverage, template user), mỗi cái có id, phiên bản (`coverage-v1`) và sha256. Các khối ghi đè được qua `prompts.override_dir` như mọi template.
+- Ước tính chi phí (P07 §4) cộng thêm độ dài các khối đã chọn.
+
+**Lưu và hiển thị:** `run.json` `config.coverage` (danh sách theo thứ tự trên, `null` khi không có), giữ khi `--resume`. `gen` in cảnh báo `[!] Prompt yêu cầu model nhắm phủ: statement, branch, mcdc. ARROW chỉ đo được phủ câu lệnh và nhánh (JaCoCo); các tiêu chí khác cần tự kiểm trên bộ test.` `arrow show` in `phủ statement,branch,mcdc`.
+
+**Giới hạn:** khối 4 chỉ đo phủ dòng, nhánh (JaCoCo) và mutation (PIT). Điều kiện, đa điều kiện, MC/DC, đường, vòng lặp, phân vùng và biên chỉ là **yêu cầu trong prompt**, ARROW không kiểm model có làm đúng hay không.
+
+### 3.6 Prompt riêng của người dùng (`arrow prompts`)
+
+Thêm 15/12/2026 (Chính): người dùng thay được prompt của ARROW bằng prompt của mình. Cơ chế vẫn là `prompts.override_dir`; nhóm lệnh `arrow prompts` chỉ giúp dùng nó mà không phải tự dựng thư mục.
+
+| Lệnh | Việc |
+|---|---|
+| `arrow prompts list` | Mọi prompt: id, nguồn (`ARROW` hoặc `riêng`), phiên bản, placeholder (dấu `*` là bắt buộc khi thay) |
+| `arrow prompts show <tên>` | In file đang dùng |
+| `arrow prompts export <thư mục> [--force]` | Chép mọi prompt của ARROW ra để sửa; file đã có thì giữ, trừ khi `--force` |
+| `arrow prompts set <tên> <file.md>` | Kiểm tra rồi thay một prompt |
+| `arrow prompts reset [<tên>]` | Dùng lại prompt của ARROW, một hoặc tất cả |
+
+`<tên>` là id (`repair.user.level1`) hoặc đường dẫn (`repair/user/level1.md`).
+
+**Placeholder của prompt riêng** (khác trước: từng phải trùng hoàn toàn với bản nhúng):
+
+| Prompt | Bắt buộc |
+|---|---|
+| `generation/user/*` | `{{cut_source}}` |
+| `repair/user/level1–3` | `{{cut_source}}`, `{{test_source}}`, `{{error_block}}` |
+| `coverage/_repair.md` | `{{coverage_criteria}}` |
+
+- **Thiếu cái bắt buộc:** `B2_TEMPLATE_INVALID`, kèm ý nghĩa của placeholder. Model không có dữ liệu để làm việc nên không gọi.
+- **Bỏ cái khác:** nhận, cảnh báo khi `set`, khi `list` và mỗi lần `gen`. Tên lớp và package của test không bắt buộc vì bước chuẩn hoá (§5) đặt lại.
+- **Placeholder bản nhúng không có** (ví dụ gõ sai `{{cut_sorce}}`): `B2_TEMPLATE_INVALID`, vì chuỗi đó sẽ được gửi nguyên văn.
+- `repair/failure_summaries.md` phải đủ câu cho 6 trạng thái.
+- Phần đầu `---` bỏ được: ARROW tự thêm `id`, `version: user`, `role`, `placeholders`. Nếu có thì `id` phải đúng.
+- `repair.mechanism = fixed_minus` cần `{{repository_configuration}}` trong `level1.md` (P04 §6.7); thiếu thì `gen` dừng trước lượt gọi đầu tiên.
+
+**Nơi lưu:**
+- `set` ghi vào `prompts.override_dir` nếu đã đặt; chưa đặt thì ghi vào `ARROW_HOME/prompts/` và đặt khoá đó ở tầng người dùng. File lỗi thì không ghi gì. Một prompt **khác** trong thư mục bị lỗi thì chỉ cảnh báo.
+- `reset` chỉ xoá file trong `ARROW_HOME/prompts/`. Thư mục do người dùng tự đặt không bị đụng tới: `reset` bỏ khoá cấu hình và giữ nguyên file; `reset <tên>` ở thư mục đó báo `CLI_ARGS`.
+
+**Kiểm tra và ghi lại:** mọi prompt riêng được kiểm khi `gen` bắt đầu, trước khi tạo run. `gen` in `[!] Đang dùng prompt riêng (prompts.override_dir = …): <danh sách file>`. `run.json` có `prompts_custom` (danh sách file, `null` khi không có) và `prompts_sha256` của file thật; `arrow show` in `Prompt riêng: …`. Câu trả lời của model vẫn qua §5 và 5 bước xác minh như thường.
 
 ## 4. Gọi model
 
