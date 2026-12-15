@@ -48,12 +48,12 @@ public sealed class PromptTests : IDisposable
 
     // ── Templates ────────────────────────────────────────────────────────────────
 
-    // Parity: LoadsAllRealPromptTemplates, RealPromptSetIsConsistent (the 3 generation strategies since 18/11/2026)
+    // Parity: LoadsAllRealPromptTemplates, RealPromptSetIsConsistent (the 3 generation strategies since 18/11/2026, the 11 coverage blocks since 15/12/2026)
     [Fact]
-    public void LoadsTheTenEmbeddedTemplates()
+    public void LoadsTheEmbeddedTemplates()
     {
         var all = Store.All();
-        Assert.Equal(10, all.Count);
+        Assert.Equal(21, all.Count);
         Assert.Equal(PromptTemplateStore.Required.Values.Order(), all.Select(t => t.Id).Order());
         Assert.All(all, t =>
         {
@@ -112,12 +112,13 @@ public sealed class PromptTests : IDisposable
         Assert.Contains("c", Assert.Throws<ArrowException>(() => PromptTemplateStore.Render(template, new Dictionary<string, string> { ["a"] = "1", ["b"] = "2", ["c"] = "3" })).Message, StringComparison.Ordinal);
     }
 
-    private string WriteOverride(string path, string content)
+    private string WriteOverride(string path, string content, string folder = "")
     {
-        var file = Path.Combine(_root, path.Replace('/', Path.DirectorySeparatorChar));
+        var root = Path.Combine(_root, folder);
+        var file = Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar));
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         File.WriteAllText(file, content);
-        return _root;
+        return root;
     }
 
     [Fact]
@@ -137,19 +138,45 @@ public sealed class PromptTests : IDisposable
         Assert.False(store.Get("repair/user/level1.md").Overridden);
     }
 
+    // P02 §3.6 (Chính, 15/12/2026): an override keeps the required placeholders; leaving out another one is a warning.
     [Fact]
-    public void AnOverrideWithAnotherSetOfPlaceholdersIsRefused()
+    public void AnOverrideWithoutARequiredPlaceholderIsRefused()
     {
-        var level1 = Store.Get("repair/user/level1.md");
-        var fewer = "---\nid: repair.user.level1\nversion: x\nrole: user\nplaceholders: cut_fqn\n---\n{{cut_fqn}}\n";
+        var fewer = "---\nid: repair.user.level1\nversion: x\nrole: user\nplaceholders: cut_fqn, cut_source\n---\n{{cut_fqn}}\n{{cut_source}}\n";
         var error = Assert.Throws<ArrowException>(() => new PromptTemplateStore(WriteOverride("repair/user/level1.md", fewer)));
         Assert.Equal(ErrorCodes.B2TemplateInvalid, error.Code);
-        Assert.Contains("repair/user/level1.md", error.Message, StringComparison.Ordinal);
-        Assert.Contains("error_block", error.Message, StringComparison.Ordinal);
-        Assert.NotNull(level1);
+        Assert.Contains("repair/user/level1.md (ghi đè): thiếu placeholder bắt buộc {{error_block}} = lỗi biên dịch hoặc lỗi chạy cần sửa; {{test_source}} = mã bộ test đang lỗi", error.Message, StringComparison.Ordinal);
 
         // A missing folder is an error too, not a silent fallback.
         Assert.Equal(ErrorCodes.B2TemplateInvalid, Assert.Throws<ArrowException>(() => new PromptTemplateStore(Path.Combine(_root, "nowhere"))).Code);
+    }
+
+    [Fact]
+    public void AnOverrideMayLeaveOutOptionalPlaceholdersAndItsFrontMatter()
+    {
+        var store = new PromptTemplateStore(WriteOverride("generation/user/project_aware.md", "Write tests for this class:\n{{cut_source}}\n"));
+        var custom = store.Get("generation/user/project_aware.md");
+        Assert.Equal(("generation.user.project_aware", "user", "user", true), (custom.Id, custom.Version, custom.Role, custom.Overridden));
+        Assert.Equal(["cut_source"], custom.Placeholders);
+        Assert.Contains(store.OverrideWarnings, w => w.Contains("{{repository_configuration}} (cấu hình project", StringComparison.Ordinal));
+        Assert.Equal(5, store.OverrideWarnings.Count);
+
+        // The prompt is built from the placeholders the file has.
+        var built = PromptBuilder.Generation(store, Input());
+        Assert.Equal("Write tests for this class:\n" + Input().CutSource.TrimEnd('\n') + "\n", built.Messages[1].Content);
+    }
+
+    [Fact]
+    public void AnOverrideWithAnUnknownPlaceholderOrAMissingStateIsRefused()
+    {
+        var typo = Assert.Throws<ArrowException>(() => new PromptTemplateStore(WriteOverride("generation/user/default.md", "{{cut_sorce}} {{cut_source}}\n")));
+        Assert.Contains("placeholder lạ {{cut_sorce}}", typo.Message, StringComparison.Ordinal);
+
+        var summaries = "COMPILE: a\nUNKNOWN: b\nDISCOVERY: c\nRUNTIME: d\nASSERTION: e\n";
+        var missing = Assert.Throws<ArrowException>(() => new PromptTemplateStore(WriteOverride("repair/failure_summaries.md", summaries, "b")));
+        Assert.Contains("thiếu câu cho trạng thái REGRESSION", missing.Message, StringComparison.Ordinal);
+
+        Assert.Throws<ArrowException>(() => new PromptTemplateStore(WriteOverride("repair/system.md", "---\nid: repair.wrong\n---\nx\n", "c")));
     }
 
     // ── Builder ──────────────────────────────────────────────────────────────────
@@ -254,6 +281,63 @@ public sealed class PromptTests : IDisposable
         Assert.Equal(plus.Messages[0].Content, minus.Messages[0].Content);
         Assert.Equal(plus.Templates[1].Version + PromptBuilder.WithoutConfigurationSuffix, minus.Templates[1].Version);
         Assert.Equal(plus.Templates[1].Sha256, minus.Templates[1].Sha256);
+    }
+
+    // --coverage (P02 §3.5, Chính 15/12/2026): the blocks follow the system template in a fixed order; without it nothing changes.
+    [Fact]
+    public void CoverageBlocksFollowTheSystemPrompt()
+    {
+        var plain = PromptBuilder.Generation(Store, Input());
+        Assert.Equal(plain.Messages, PromptBuilder.Generation(Store, Input(), coverage: []).Messages);
+        Assert.Equal(["generation.system.zero_shot_project_aware", "generation.user.project_aware"], plain.Templates.Select(t => t.Id));
+
+        var built = PromptBuilder.Generation(Store, Input(), coverage: CoverageCriteria.Parse("mcdc, Branch"));
+        Assert.Equal(
+            ["generation.system.zero_shot_project_aware", "coverage.common", "coverage.statement", "coverage.branch", "coverage.mcdc", "generation.user.project_aware"],
+            built.Templates.Select(t => t.Id));
+        Assert.All(built.Templates.Skip(1).Take(4), t => Assert.Equal("coverage-v1", t.Version));
+        Assert.Equal(plain.Messages[1], built.Messages[1]);
+
+        var system = built.Messages[0].Content;
+        Assert.StartsWith(plain.Messages[0].Content.TrimEnd('\n') + "\n\nCoverage goal\n", system, StringComparison.Ordinal);
+        Assert.True(system.IndexOf("Statement coverage", StringComparison.Ordinal) < system.IndexOf("Branch (decision) coverage", StringComparison.Ordinal));
+        Assert.True(system.IndexOf("Branch (decision) coverage", StringComparison.Ordinal) < system.IndexOf("Modified condition/decision coverage (MC/DC)", StringComparison.Ordinal));
+        Assert.DoesNotContain("Loop coverage", system, StringComparison.Ordinal);
+        Assert.DoesNotContain("\n\n\n", system, StringComparison.Ordinal);
+        Assert.EndsWith(".\n", system, StringComparison.Ordinal);
+
+        // Every strategy gets the blocks.
+        Assert.Contains("Boundary value analysis", PromptBuilder.Generation(Store, Input(), GenerationStrategies.FewShot, ["statement", "bva"]).Messages[0].Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RepairKeepsTheCoverageTests()
+    {
+        var plain = PromptBuilder.Repair(Store, Input(), Request(1));
+        var built = PromptBuilder.Repair(Store, Input(), Request(1), ["statement", "branch", "mcdc"]);
+        Assert.Equal(plain.Messages[1], built.Messages[1]);
+        Assert.Equal(["repair.system", "coverage.repair", "repair.user.level1"], built.Templates.Select(t => t.Id));
+        Assert.Contains(
+            "\n\nCoverage to keep\nThe test class was written to meet these coverage criteria: statement coverage, branch (decision) coverage, MC/DC. While you repair it,",
+            built.Messages[0].Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("Coverage to keep", plain.Messages[0].Content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void CoverageCriteriaAreParsed()
+    {
+        Assert.Empty(CoverageCriteria.Parse(null));
+        Assert.Empty(CoverageCriteria.Parse(" , "));
+        Assert.Equal(["statement"], CoverageCriteria.Parse("statement"));
+        Assert.Equal(["statement", "branch", "ep", "bva"], CoverageCriteria.Parse("bva,EP, branch,bva"));
+        Assert.Equal(CoverageCriteria.Ordered, CoverageCriteria.Parse("all"));
+        Assert.Equal(9, CoverageCriteria.Ordered.Count);
+        Assert.Contains("không dùng chung", Assert.Throws<ArgumentException>(() => CoverageCriteria.Parse("all,branch")).Message, StringComparison.Ordinal);
+        Assert.Contains("--coverage không có decision", Assert.Throws<ArgumentException>(() => CoverageCriteria.Parse("decision,branch")).Message, StringComparison.Ordinal);
+        foreach (var criterion in CoverageCriteria.Ordered)
+        {
+            Assert.Equal("coverage." + criterion, Store.Get(CoverageCriteria.TemplatePath(criterion)).Id);
+        }
     }
 
     // F2 uses the level 2 template as it is, with the signature of each failed attempt (Chính, 20/11/2026).

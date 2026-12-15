@@ -6,6 +6,17 @@
 
 ### Thêm
 
+- `arrow gen --coverage <tiêu chí,…>` yêu cầu model nhắm tới các tiêu chí phủ đã chọn: `statement`, `branch`, `condition`, `multiple` (đa điều kiện), `mcdc`, `path`, `loop`, `ep` (phân vùng tương đương), `bva` (giá trị biên), hoặc `all`. Mỗi tiêu chí là một khối trong `Prompts/coverage/`, nối sau prompt sinh; vòng sửa được dặn giữ các test phục vụ tiêu chí. Mặc định không yêu cầu, prompt giữ nguyên. ARROW chỉ đo được phủ câu lệnh và nhánh; các tiêu chí khác cần tự kiểm.
+- Nhóm lệnh `arrow prompts` để dùng **prompt riêng**: `list`, `show`, `export <thư mục>`, `set <tên> <file.md>`, `reset [<tên>]`. Prompt riêng không cần phần đầu `---`. Thiếu placeholder bắt buộc (ví dụ `{{cut_source}}`) hoặc gõ sai tên thì bị từ chối trước khi gọi model; bỏ placeholder khác thì chỉ cảnh báo. `arrow gen` cảnh báo khi dùng prompt riêng, `run.json` và `arrow show` ghi lại.
+
+### Sửa
+
+- Class không khai báo `package` không còn bị báo `B4_JACOCO_FAILED`; JaCoCo đo được như class khác.
+
+## [0.3.0] - 2026-12-11
+
+### Thêm
+
 - Chọn quy trình sinh test c0 bằng `arrow config set prompts.strategy <tên>`: `zero_shot_project_aware` (mặc định, có cấu hình project), `zero_shot` hoặc `few_shot` (2 ví dụ cố định). Hai quy trình sau không cho model biết test framework của project nên dễ lỗi biên dịch hơn; ARROW cảnh báo khi dùng chúng. `arrow show` và khung đầu phiên tương tác hiện quy trình đã dùng; chạy tiếp một run giữ quy trình cũ.
 - Bước 5 **xác nhận regression** trước khi ghi: test sẵn có bị fail được chạy riêng 3 lần, không có test mới; fail ít nhất một lần thì nghi chập chờn, không tính (chỉ cảnh báo); đạt cả 3 lần thì chạy lại module cùng test mới, vẫn fail mới là REGRESSION. Bật mặc định; tắt bằng `arrow gen --no-confirm-regression` hoặc `verification.confirm_regression = false`.
 - Hai cảnh báo trên bộ test VALID, in trước câu hỏi ghi file (sau đợt kiểm thử 55 project của nhóm): bộ test **không gọi method nào** của class (chỉ tạo đối tượng), và kỳ vọng **bị vòng sửa đổi** cho khớp code (liệt kê test, kỳ vọng ban đầu và kết quả thực tế: code có thể có bug). Bộ test vẫn VALID và vẫn được đề nghị ghi.

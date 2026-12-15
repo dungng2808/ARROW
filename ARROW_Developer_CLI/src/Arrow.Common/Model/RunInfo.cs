@@ -16,6 +16,7 @@ namespace Arrow.Common;
 /// <param name="Tools">Versions of the external tools, e.g. <c>"jacoco": "0.8.12"</c>.</param>
 /// <param name="Targets">The CUTs of the run, in the order the user gave them.</param>
 /// <param name="Totals">Totals over all targets.</param>
+/// <param name="PromptsCustom">Paths of the prompts taken from <c>prompts.override_dir</c> (P02 §3.6); null when every prompt is ARROW's.</param>
 public sealed record RunInfo(
     string RunId,
     string ArrowVersion,
@@ -28,7 +29,8 @@ public sealed record RunInfo(
     IReadOnlyDictionary<string, string> PromptsSha256,
     IReadOnlyDictionary<string, string> Tools,
     IReadOnlyList<RunTarget> Targets,
-    RunTotals Totals);
+    RunTotals Totals,
+    IReadOnlyList<string>? PromptsCustom = null);
 
 /// <summary>Project of a run. Local projects have <c>Root</c>; GitHub projects have <c>Url</c> and <c>GitRef</c>.</summary>
 /// <param name="Kind">Local folder or GitHub repository.</param>
@@ -61,6 +63,7 @@ public sealed record RunProject(
 /// <param name="Strategy">Prompting strategy of c0 (<c>prompts.strategy</c>); the default in a <c>run.json</c> written before the setting existed.</param>
 /// <param name="Mechanism">Repair mechanism (<c>repair.mechanism</c>); <c>adaptive</c> in a <c>run.json</c> written before the setting existed.</param>
 /// <param name="C0">The c0 of <c>--c0</c> (P04 §6.8); null when the model generates c0.</param>
+/// <param name="Coverage">Criteria of <c>--coverage</c> in prompt order (P02 §3.5); null when none was asked.</param>
 public sealed record RunConfig(
     string Model,
     string ProviderHost,
@@ -72,7 +75,8 @@ public sealed record RunConfig(
     string Strategy = Generation.GenerationStrategies.Default,
     bool ConfirmRegression = true,
     string Mechanism = Generation.RepairMechanisms.Default,
-    Generation.C0File? C0 = null);
+    Generation.C0File? C0 = null,
+    IReadOnlyList<string>? Coverage = null);
 
 /// <summary>One CUT of a run and its progress.</summary>
 public sealed record RunTarget(string CutFqn, TargetState State);
