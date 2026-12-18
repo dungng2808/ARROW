@@ -1,0 +1,2 @@
+# Giữ nguyên byte (CRLF của file gốc) để sha256 khớp với file khoá đầu vào của lượt chạy SWT301
+* -text
